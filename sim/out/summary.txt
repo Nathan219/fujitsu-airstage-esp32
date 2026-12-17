@@ -1,0 +1,8 @@
+ESP -> unit @ 9600 baud: low 0.04 V, high 5.00 V, rise 1.29 µs, fall 0.017 µs (bit = 104.2 µs, rise is 1.2% of a bit)
+ESP -> unit @ 115200 baud: low 0.04 V, high 5.00 V, rise 1.29 µs, fall 0.017 µs (bit = 8.7 µs, rise is 14.8% of a bit)
+unit -> ESP @ 9600 baud: low 0.17 V, high 3.30 V, peak 3.30 V (ESP32-C6 max 3.6 V), rise 0.12 µs, fall 0.096 µs
+unit -> ESP @ 115200 baud: low 0.18 V, high 3.30 V, peak 3.30 V (ESP32-C6 max 3.6 V), rise 0.14 µs, fall 0.096 µs
+12 V input, normal (13.5 V): buck sees 13.01 V; port current 151 mA (PTC holds 500 mA); XIAO 5V pin 4.61 V at 355 mA (SS14 drop 0.39 V)
+12 V input, reversed (-13.5 V): buck sees -0.000 V; port current 12115.1 mA (TVS conducts forward: PTC would trip if it lasted)
+reverse diode alone at -13.5 V: buck sees -0.17 mV (blocked)
+USB-C plugged in, board unpowered: buck output pulled to 2.0 mV through d_5v (blocked: SS14 leakage only)

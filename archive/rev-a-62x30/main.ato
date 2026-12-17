@@ -1,0 +1,175 @@
+"""
+Fujitsu AIRSTAGE (e.g. ASUH09KPAS) Wi-Fi-dongle-port <-> ESP32 controller.
+
+Plugs into the indoor unit's 4-pin USB-A-style "Wi-Fi adapter" socket (the one the
+official UTY-TFSXH4 dongle uses). It is NOT USB: it is a 12 V supply and a 5 V-logic,
+9600 baud 8N1 inverted UART. Pin numbers follow USB-A numbering (pin 1 = VBUS slot):
+
+    1  +12 V (measured ~13.5 V)       -> PTC, TVS, reverse diode -> R-78E5.0 -> XIAO 5V
+    2  data, unit -> ESP  ("AC_TX")   -> BSS138 level shifter -> XIAO D7 (C6 GPIO17)
+    3  data, ESP -> unit  ("AC_RX")   <- BSS138 level shifter <- XIAO D6 (C6 GPIO16)
+    4  GND (NOT earth-referenced - never connect the XIAO's USB-C to a PC while plugged in)
+
+Firmware: ESPHome + martinhladil/esphome_fujitsu_ac (see ../firmware).
+"""
+#pragma experiment("TRAITS")
+import has_net_name_suggestion
+
+from "parts/USB_A_Receptacle/USB_A_Receptacle.ato" import USB_A_Receptacle
+from "parts/BSS138_SOT23/BSS138_SOT23.ato" import BSS138_SOT23
+from "parts/R78E5_0_0_5/R78E5_0_0_5.ato" import R78E5_0_0_5
+from "parts/Header_1x04_2mm54/Header_1x04_2mm54.ato" import Header_1x04_2mm54
+from "parts/R_4k7_0603/R_4k7_0603.ato" import R_4k7_0603
+from "parts/R_10k_0603/R_10k_0603.ato" import R_10k_0603
+from "parts/R_1k_0603/R_1k_0603.ato" import R_1k_0603
+from "parts/C_100n_50V_0603/C_100n_50V_0603.ato" import C_100n_50V_0603
+from "parts/C_10u_25V_0805/C_10u_25V_0805.ato" import C_10u_25V_0805
+from "parts/D_SS14_SMA/D_SS14_SMA.ato" import D_SS14_SMA
+from "parts/D_TVS_SMAJ18A/D_TVS_SMAJ18A.ato" import D_TVS_SMAJ18A
+from "parts/F_PTC_500mA_1206/F_PTC_500mA_1206.ato" import F_PTC_500mA_1206
+from "parts/LED_Green_0603/LED_Green_0603.ato" import LED_Green_0603
+from "parts/Seeed_XIAO/Seeed_XIAO.ato" import Seeed_XIAO
+
+
+module App:
+    # ---------------------------------------------------------------- nets
+    signal GND
+    signal V12_IN      # port pin 1, straight from the unit
+    signal V12_F       # after the polyfuse
+    signal V12         # protected +12 V (after reverse-polarity diode)
+    signal V5          # buck output; also the 5 V side of the level shifters
+    signal V5_XIAO     # into XIAO 5V pin (diode-OR'd with its USB-C)
+    signal V3V3        # XIAO's own 3.3 V regulator output
+    signal AC_TX       # port pin 2: unit -> ESP, 5 V logic
+    signal AC_RX       # port pin 3: ESP -> unit, 5 V logic
+    signal ESP_RX      # 3.3 V side of AC_TX
+    signal ESP_TX      # 3.3 V side of AC_RX
+    signal LED_DRV
+    signal LED_A
+    signal I2C_SDA
+    signal I2C_SCL
+
+    trait GND has_net_name_suggestion<name="GND", level="EXPECTED">
+    trait V12_IN has_net_name_suggestion<name="V12_IN", level="EXPECTED">
+    trait V12_F has_net_name_suggestion<name="V12_F", level="EXPECTED">
+    trait V12 has_net_name_suggestion<name="V12", level="EXPECTED">
+    trait V5 has_net_name_suggestion<name="V5", level="EXPECTED">
+    trait V5_XIAO has_net_name_suggestion<name="V5_XIAO", level="EXPECTED">
+    trait V3V3 has_net_name_suggestion<name="V3V3", level="EXPECTED">
+    trait AC_TX has_net_name_suggestion<name="AC_TX", level="EXPECTED">
+    trait AC_RX has_net_name_suggestion<name="AC_RX", level="EXPECTED">
+    trait ESP_RX has_net_name_suggestion<name="ESP_RX", level="EXPECTED">
+    trait ESP_TX has_net_name_suggestion<name="ESP_TX", level="EXPECTED">
+    trait LED_DRV has_net_name_suggestion<name="LED_DRV", level="EXPECTED">
+    trait LED_A has_net_name_suggestion<name="LED_A", level="EXPECTED">
+    trait I2C_SDA has_net_name_suggestion<name="I2C_SDA", level="EXPECTED">
+    trait I2C_SCL has_net_name_suggestion<name="I2C_SCL", level="EXPECTED">
+
+    # ------------------------------- USB-A receptacle: plugs onto the unit's USB-A-style plug
+    j_port = new USB_A_Receptacle
+    j_port.VBUS ~ V12_IN
+    j_port.D_neg ~ AC_TX
+    j_port.D_pos ~ AC_RX
+    j_port.GND ~ GND
+    # shield left unconnected on purpose: mechanical only
+
+    # Same four signals on a 1x4 header, for a pigtail cable instead of the receptacle
+    # 1=+12V 2=AC_TX(unit->ESP) 3=AC_RX(ESP->unit) 4=GND
+    j_alt = new Header_1x04_2mm54
+    j_alt.Pin_1 ~ V12_IN
+    j_alt.Pin_2 ~ AC_TX
+    j_alt.Pin_3 ~ AC_RX
+    j_alt.Pin_4 ~ GND
+
+    # -------------------------------------------------------- protection
+    f_in = new F_PTC_500mA_1206
+    f_in.1 ~ V12_IN
+    f_in.2 ~ V12_F
+
+    tvs_in = new D_TVS_SMAJ18A
+    tvs_in.A1 ~ V12_F      # unidirectional SMAJ18A: cathode (pin 1) to rail
+    tvs_in.A2 ~ GND
+
+    d_rev = new D_SS14_SMA
+    d_rev.A ~ V12_F
+    d_rev.K ~ V12
+
+    c_12v_bulk = new C_10u_25V_0805
+    c_12v_bulk.1 ~ V12
+    c_12v_bulk.2 ~ GND
+    c_12v_hf = new C_100n_50V_0603
+    c_12v_hf.1 ~ V12
+    c_12v_hf.2 ~ GND
+
+    # ------------------------------------------------- 12 V -> 5 V buck
+    psu = new R78E5_0_0_5
+    psu.IN ~ V12
+    psu.GND ~ GND
+    psu.OUT ~ V5
+
+    c_5v = new C_10u_25V_0805
+    c_5v.1 ~ V5
+    c_5v.2 ~ GND
+
+    d_5v = new D_SS14_SMA   # keeps USB-C 5 V from back-feeding the buck
+    d_5v.A ~ V5
+    d_5v.K ~ V5_XIAO
+
+    # ------------------------- BSS138 bidirectional level shifters (5 V <-> 3.3 V)
+    # gate at 3.3 V, source on the 3.3 V side, drain on the 5 V side,
+    # 10k pull-ups on both sides (same topology as the common BSS138 modules).
+    q_rx = new BSS138_SOT23      # unit -> ESP
+    q_rx.G ~ V3V3
+    q_rx.S ~ ESP_RX
+    q_rx.D ~ AC_TX
+    r_rx_lv = new R_10k_0603
+    r_rx_lv.1 ~ ESP_RX
+    r_rx_lv.2 ~ V3V3
+    r_rx_hv = new R_10k_0603
+    r_rx_hv.1 ~ AC_TX
+    r_rx_hv.2 ~ V5
+
+    q_tx = new BSS138_SOT23      # ESP -> unit
+    q_tx.G ~ V3V3
+    q_tx.S ~ ESP_TX
+    q_tx.D ~ AC_RX
+    r_tx_lv = new R_10k_0603
+    r_tx_lv.1 ~ ESP_TX
+    r_tx_lv.2 ~ V3V3
+    r_tx_hv = new R_10k_0603
+    r_tx_hv.1 ~ AC_RX
+    r_tx_hv.2 ~ V5
+
+    # ------------------------------------------------------------- MCU
+    mcu = new Seeed_XIAO
+    mcu.V5V ~ V5_XIAO
+    mcu.GND ~ GND
+    mcu.V3V3 ~ V3V3
+    mcu.D7_RX ~ ESP_RX     # C6: GPIO17  (C3: GPIO20)
+    mcu.D6_TX ~ ESP_TX     # C6: GPIO16  (C3: GPIO21)
+    mcu.D10 ~ LED_DRV      # C6: GPIO18  (C3: GPIO10)
+    mcu.D4_SDA ~ I2C_SDA   # C6: GPIO22  (C3: GPIO6)
+    mcu.D5_SCL ~ I2C_SCL   # C6: GPIO23  (C3: GPIO7)
+
+    # ---------------------------------------------------- status LED
+    r_led = new R_1k_0603
+    r_led.1 ~ LED_DRV
+    r_led.2 ~ LED_A
+    led = new LED_Green_0603
+    led.A ~ LED_A
+    led.K ~ GND
+
+    # ------------------------------- I2C header for a room sensor
+    # 1=3V3 2=GND 3=SDA 4=SCL (e.g. SHT40 / BME280 breakout)
+    j_i2c = new Header_1x04_2mm54
+    j_i2c.Pin_1 ~ V3V3
+    j_i2c.Pin_2 ~ GND
+    j_i2c.Pin_3 ~ I2C_SDA
+    j_i2c.Pin_4 ~ I2C_SCL
+
+    r_sda = new R_4k7_0603
+    r_sda.1 ~ I2C_SDA
+    r_sda.2 ~ V3V3
+    r_scl = new R_4k7_0603
+    r_scl.1 ~ I2C_SCL
+    r_scl.2 ~ V3V3

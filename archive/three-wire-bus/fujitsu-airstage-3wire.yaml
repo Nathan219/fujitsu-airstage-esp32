@@ -1,0 +1,131 @@
+# ESPHome firmware for the Fujitsu AirStage-H 3-wire bus controller.
+# Hardware: ../hardware (PCB) or ../docs/protoboard.md (perfboard build).
+# Protocol driver: https://github.com/Omniflux/esphome-fujitsu-halcyon (needs ESPHome >= 2026.3.0)
+#
+#   esphome run fujitsu-airstage.yaml        # first flash over USB-C, then OTA
+
+substitutions:
+  device_name: fujitsu-airstage
+  friendly_name: Heat Pump
+  # --- XIAO ESP32-C6 pin map (default) ---
+  board: seeed_xiao_esp32c6
+  variant: esp32c6
+  tx_pin: GPIO2      # XIAO D2 -> MCP2021A TXD
+  rx_pin: GPIO21     # XIAO D3 <- MCP2021A RXD
+  led_pin: GPIO18    # XIAO D10 -> status LED
+  sda_pin: GPIO22    # XIAO D4
+  scl_pin: GPIO23    # XIAO D5
+  # --- XIAO ESP32-C3 instead? same board, swap to: ---
+  # board: seeed_xiao_esp32c3 / variant: esp32c3
+  # tx_pin: GPIO4 / rx_pin: GPIO5 / led_pin: GPIO10 / sda_pin: GPIO6 / scl_pin: GPIO7
+  # (and delete the two rf_* switches below - they're C6-only)
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+  comment: Fujitsu AirStage-H 3-wire bus controller (MCP2021A + XIAO)
+
+esp32:
+  board: ${board}
+  variant: ${variant}
+  framework:
+    type: esp-idf   # required by fujitsu-halcyon
+
+external_components:
+  # Vendored copy of github://Omniflux/esphome-fujitsu-halcyon @ 77dcea90 (MIT),
+  # patched so it compiles on ESP32-C6 (see components/fujitsu-halcyon/PATCH.md).
+  # On an ESP32-C3 you can use the upstream source instead.
+  - source:
+      type: local
+      path: components
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: ${device_name}-setup
+    password: !secret fallback_ap_password
+
+captive_portal:
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+logger:
+  # USB-Serial/JTAG keeps the hardware UARTs free for the bus
+  hardware_uart: USB_SERIAL_JTAG
+
+status_led:
+  pin: ${led_pin}
+
+# XIAO ESP32-C6 only: GPIO3 LOW powers the RF switch, GPIO14 LOW selects the
+# on-board ceramic antenna (HIGH = external U.FL antenna).
+switch:
+  - platform: gpio
+    id: rf_switch_enable
+    pin: GPIO3
+    restore_mode: ALWAYS_OFF
+    internal: true
+  - platform: gpio
+    id: rf_antenna_select
+    pin: GPIO14
+    restore_mode: ALWAYS_OFF
+    internal: true
+
+uart:
+  id: fujitsu_bus
+  tx_pin: ${tx_pin}
+  rx_pin: ${rx_pin}
+  baud_rate: 500
+  parity: EVEN
+
+climate:
+  - platform: fujitsu-halcyon
+    name: None            # entity takes the device's friendly_name
+    uart_id: fujitsu_bus
+    # 0 if this board is the ONLY controller on the bus.
+    # 1 if a Fujitsu wired wall remote is also connected (it owns address 0).
+    controller_address: 1
+    # Feature entities are opt-in; enable what the "Supported Features"
+    # diagnostic says your unit has:
+    # filter_timer_expired:
+    #   name: Filter timer expired
+    # reset_filter_timer:
+    #   name: Reset filter timer
+    # advance_vertical_louver:
+    #   name: Step vertical louver
+    # advance_horizontal_louver:
+    #   name: Step horizontal louver
+
+    # Optional: feed a better room temperature to the unit (see I2C below)
+    # temperature_sensor_id: room_temperature
+
+button:
+  - platform: restart
+    name: Restart
+  - platform: safe_mode
+    name: Restart (Safe Mode)
+
+sensor:
+  - platform: uptime
+    name: Uptime
+  - platform: wifi_signal
+    name: WiFi signal
+    update_interval: 60s
+
+# --- Optional room sensor on header J2 (3V3 / GND / SDA / SCL) ---
+# i2c:
+#   sda: ${sda_pin}
+#   scl: ${scl_pin}
+# sensor:
+#   - platform: sht4x
+#     temperature:
+#       id: room_temperature
+#       name: Room temperature
+#     humidity:
+#       name: Room humidity

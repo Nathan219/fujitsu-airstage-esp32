@@ -1,0 +1,15 @@
+Item #,Designator,Qty,Manufacturer,Mfg Part #,Description / Value,Package/Footprint,Type
+1,"C1, C5, C6",3,Samsung,CL21A226MAQNNNE,Capacitor 22uF 25V X5R 0805,C_0805_2012Metric,SMD
+2,C2,1,Samsung,CL21A106KAYNNNE,Capacitor 10uF 25V X5R 0805,C_0805_2012Metric,SMD
+3,"C3, C4",2,Samsung,CL10B104KB8NNNC,Capacitor 100nF 50V X7R 0603,C_0603_1608Metric,SMD
+4,"D1, D2",2,MDD,SS14,Schottky diode 40V 1A SMA,D_SMA,SMD
+5,D3,1,Littelfuse,SMAJ18A,TVS diode 18V unidirectional SMA,D_SMA,SMD
+6,F1,1,Bourns,MF-NSMF050/24X-2,PTC resettable fuse 0.5A hold 24V 1206,Fuse_1206_3216Metric,SMD
+7,J3,1,Wurth Elektronik,61400416021,"USB-A receptacle, horizontal, through-hole",Wurth_61400416021_USB_A_Horizontal,THT
+8,LED1,1,Everlight,19-217/GHC-YR1S2/3T,LED green 0603,LED_0603_1608Metric,SMD
+9,L1,1,Bourns,SRN4018-6R8M,Inductor 6.8uH 4x4x1.8mm,L_Bourns-SRN4018,SMD
+10,"Q1, Q2",2,onsemi,BSS138,N-MOSFET 50V 0.2A SOT-23,SOT-23,SMD
+11,R1,1,UNI-ROYAL,0603WAF1001T5E,Resistor 1k 1% 0603,R_0603_1608Metric,SMD
+12,"R2, R3, R6, R7",4,UNI-ROYAL,0603WAF1002T5E,Resistor 10k 1% 0603,R_0603_1608Metric,SMD
+13,"R4, R5",2,UNI-ROYAL,0603WAF4701T5E,Resistor 4.7k 1% 0603,R_0603_1608Metric,SMD
+14,U2,1,Diodes Inc,AP63205WU-7,Buck regulator 5V 2A TSOT-23-6,TSOT-23-6,SMD

@@ -1,0 +1,171 @@
+"""
+Fujitsu AirStage-H (Halcyon) 3-wire bus <-> ESP32 (Seeed XIAO ESP32-C6) controller.
+
+The indoor unit's wired-remote terminals: Red = +12 V, White = signal (LIN-like,
+500 baud, even parity), Black = common/GND. The board is powered from the bus,
+talks to it through a MCP2021A LIN transceiver, and runs ESPHome with the
+Omniflux/esphome-fujitsu-halcyon component.
+
+    J1 (bus) -> F1 PTC -> D2 TVS clamp -> D1 reverse-polarity -> +12V
+    +12V -> PS1 R-78E5.0 buck -> D3 -> XIAO 5V
+    +12V -> U1 MCP2021A VBB;  U1 LBUS <-> J1 white
+    XIAO D2 (TX) -> U1 TXD;   U1 RXD -> XIAO D3 (RX) (4k7 pull-up to 3V3)
+    XIAO D10 -> status LED;   J2 = I2C header (room temp sensor, optional)
+"""
+
+#pragma experiment("TRAITS")
+import has_net_name_suggestion
+
+from "parts/MCP2021A_330E_SN/MCP2021A_330E_SN.ato" import MCP2021A_330E_SN
+from "parts/R78E5_0_0_5/R78E5_0_0_5.ato" import R78E5_0_0_5
+from "parts/TerminalBlock_3P_5mm08/TerminalBlock_3P_5mm08.ato" import TerminalBlock_3P_5mm08
+from "parts/Header_1x04_2mm54/Header_1x04_2mm54.ato" import Header_1x04_2mm54
+from "parts/R_4k7_0603/R_4k7_0603.ato" import R_4k7_0603
+from "parts/R_10k_0603/R_10k_0603.ato" import R_10k_0603
+from "parts/R_1k_0603/R_1k_0603.ato" import R_1k_0603
+from "parts/C_100n_50V_0603/C_100n_50V_0603.ato" import C_100n_50V_0603
+from "parts/C_4u7_16V_0603/C_4u7_16V_0603.ato" import C_4u7_16V_0603
+from "parts/C_10u_25V_0805/C_10u_25V_0805.ato" import C_10u_25V_0805
+from "parts/C_220p_50V_0603/C_220p_50V_0603.ato" import C_220p_50V_0603
+from "parts/D_SS14_SMA/D_SS14_SMA.ato" import D_SS14_SMA
+from "parts/D_TVS_SMAJ18A/D_TVS_SMAJ18A.ato" import D_TVS_SMAJ18A
+from "parts/F_PTC_200mA_1206/F_PTC_200mA_1206.ato" import F_PTC_200mA_1206
+from "parts/LED_Green_0603/LED_Green_0603.ato" import LED_Green_0603
+from "parts/Seeed_XIAO/Seeed_XIAO.ato" import Seeed_XIAO
+
+
+module App:
+    # ---------------------------------------------------------------- nets
+    signal GND
+    signal V12_IN      # red wire, straight from the terminal
+    signal V12_F       # after the polyfuse
+    signal V12         # protected +12 V (after reverse-polarity diode)
+    signal V5          # buck output
+    signal V5_XIAO     # into XIAO 5V pin (diode-OR'd with its USB-C)
+    signal V3V3        # XIAO's own 3.3 V regulator output
+    signal VREG        # MCP2021A 3.3 V regulator (only biases CS/FAULT)
+    signal BUS         # white wire
+    signal UART_TX     # ESP -> transceiver
+    signal UART_RX     # transceiver -> ESP
+    signal LED_DRV
+    signal LED_A
+    signal I2C_SDA
+    signal I2C_SCL
+
+    # force readable net names in the KiCad layout
+    trait GND has_net_name_suggestion<name="GND", level="EXPECTED">
+    trait V12_IN has_net_name_suggestion<name="V12_IN", level="EXPECTED">
+    trait V12_F has_net_name_suggestion<name="V12_F", level="EXPECTED">
+    trait V12 has_net_name_suggestion<name="V12", level="EXPECTED">
+    trait V5 has_net_name_suggestion<name="V5", level="EXPECTED">
+    trait V5_XIAO has_net_name_suggestion<name="V5_XIAO", level="EXPECTED">
+    trait V3V3 has_net_name_suggestion<name="V3V3", level="EXPECTED">
+    trait VREG has_net_name_suggestion<name="VREG", level="EXPECTED">
+    trait BUS has_net_name_suggestion<name="BUS", level="EXPECTED">
+    trait UART_TX has_net_name_suggestion<name="UART_TX", level="EXPECTED">
+    trait UART_RX has_net_name_suggestion<name="UART_RX", level="EXPECTED">
+    trait LED_DRV has_net_name_suggestion<name="LED_DRV", level="EXPECTED">
+    trait LED_A has_net_name_suggestion<name="LED_A", level="EXPECTED">
+    trait I2C_SDA has_net_name_suggestion<name="I2C_SDA", level="EXPECTED">
+    trait I2C_SCL has_net_name_suggestion<name="I2C_SCL", level="EXPECTED">
+
+    # --------------------------------------------------- bus connector J1
+    j_bus = new TerminalBlock_3P_5mm08
+    j_bus.Pin_1 ~ V12_IN   # RED   (+12 V)
+    j_bus.Pin_2 ~ BUS      # WHITE (signal)
+    j_bus.Pin_3 ~ GND      # BLACK (common)
+
+    # -------------------------------------------------------- protection
+    f_in = new F_PTC_200mA_1206
+    f_in.1 ~ V12_IN
+    f_in.2 ~ V12_F
+
+    tvs_in = new D_TVS_SMAJ18A
+    tvs_in.A1 ~ V12_F      # unidirectional SMAJ18A: cathode (pin 1) to rail
+    tvs_in.A2 ~ GND
+
+    d_rev = new D_SS14_SMA
+    d_rev.A ~ V12_F
+    d_rev.K ~ V12
+
+    c_12v_bulk = new C_10u_25V_0805
+    c_12v_bulk.1 ~ V12
+    c_12v_bulk.2 ~ GND
+
+    # ------------------------------------------------- 12 V -> 5 V buck
+    psu = new R78E5_0_0_5
+    psu.IN ~ V12
+    psu.GND ~ GND
+    psu.OUT ~ V5
+
+    c_5v = new C_10u_25V_0805
+    c_5v.1 ~ V5
+    c_5v.2 ~ GND
+
+    d_5v = new D_SS14_SMA   # keeps USB-C 5 V from back-feeding the buck
+    d_5v.A ~ V5
+    d_5v.K ~ V5_XIAO
+
+    # ------------------------------------------- LIN transceiver U1
+    lin = new MCP2021A_330E_SN
+    lin.VBB ~ V12
+    lin.VSS ~ GND
+    lin.LBUS ~ BUS
+    lin.VREG ~ VREG
+    lin.CS_LWAKE ~ VREG     # always enabled (normal mode)
+    lin.TXD ~ UART_TX
+    lin.RXD ~ UART_RX
+
+    c_vbb = new C_100n_50V_0603
+    c_vbb.1 ~ V12
+    c_vbb.2 ~ GND
+
+    c_vreg = new C_4u7_16V_0603
+    c_vreg.1 ~ VREG
+    c_vreg.2 ~ GND
+
+    c_lbus = new C_220p_50V_0603   # LIN slave-node bus capacitor
+    c_lbus.1 ~ BUS
+    c_lbus.2 ~ GND
+
+    r_fault = new R_10k_0603       # FAULT/TXE pulled high = transmitter enabled
+    r_fault.1 ~ lin.nFAULT_TXE
+    r_fault.2 ~ VREG
+
+    r_rx_pu = new R_4k7_0603       # RXD is open-drain
+    r_rx_pu.1 ~ UART_RX
+    r_rx_pu.2 ~ V3V3
+
+    # ------------------------------------------------------------- MCU
+    mcu = new Seeed_XIAO
+    mcu.V5V ~ V5_XIAO
+    mcu.GND ~ GND
+    mcu.V3V3 ~ V3V3
+    mcu.D2 ~ UART_TX       # C6: GPIO2   (C3: GPIO4)
+    mcu.D3 ~ UART_RX       # C6: GPIO21  (C3: GPIO5)
+    mcu.D10 ~ LED_DRV      # C6: GPIO18  (C3: GPIO10)
+    mcu.D4_SDA ~ I2C_SDA   # C6: GPIO22  (C3: GPIO6)
+    mcu.D5_SCL ~ I2C_SCL   # C6: GPIO23  (C3: GPIO7)
+
+    # ---------------------------------------------------- status LED
+    r_led = new R_1k_0603
+    r_led.1 ~ LED_DRV
+    r_led.2 ~ LED_A
+    led = new LED_Green_0603
+    led.A ~ LED_A
+    led.K ~ GND
+
+    # ------------------------------- J2: I2C header for a room sensor
+    # 1=3V3 2=GND 3=SDA 4=SCL (e.g. SHT40 / BME280 breakout)
+    j_i2c = new Header_1x04_2mm54
+    j_i2c.Pin_1 ~ V3V3
+    j_i2c.Pin_2 ~ GND
+    j_i2c.Pin_3 ~ I2C_SDA
+    j_i2c.Pin_4 ~ I2C_SCL
+
+    r_sda = new R_4k7_0603
+    r_sda.1 ~ I2C_SDA
+    r_sda.2 ~ V3V3
+    r_scl = new R_4k7_0603
+    r_scl.1 ~ I2C_SCL
+    r_scl.2 ~ V3V3
